@@ -19,6 +19,7 @@ type Server struct {
 	processor *Processor
 	heartBeat *HeartBeat
 	promise   *Promise
+	recovery  *Recovery
 
 	claimedTasks  chan *taskInfoHeartBeat
 	finishedTasks chan *taskInfoHeartBeat
@@ -26,9 +27,10 @@ type Server struct {
 }
 
 type ServerConfig struct {
-	Queues          []string
-	Concurrency     int
-	PromiseInterval time.Duration
+	Queues           []string
+	Concurrency      int
+	PromiseInterval  time.Duration
+	RecoveryInterval time.Duration
 
 	GracefulShutdownTimeout time.Duration
 }
@@ -56,6 +58,12 @@ func (s *Server) Run(ctx context.Context, wg *sync.WaitGroup) {
 
 	s.promise = NewPromise(s.logger, s.serverCfg.PromiseInterval, s.serverCfg.Queues, s.db, s.cl)
 
+	s.recovery = NewRecovery(s.logger,
+		s.serverCfg.RecoveryInterval,
+		s.expiredTasks,
+		s.db,
+	)
+
 	// Heartbeat is responsible for extending active task leases and emitting events
 	// when leases have expired (to be recovered/requeued).
 	s.heartBeat = NewHearBeater(
@@ -80,7 +88,11 @@ func (s *Server) Run(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Go(func() {
 		s.heartBeat.start(ctx)
 	})
-	s.logger.Debug("started promise, heartbeat & processor jobs")
+
+	wg.Go(func() {
+		s.recovery.start(ctx)
+	})
+	s.logger.Debug("started promise, heartbeat, processor & recovery jobs")
 }
 
 func (s *Server) Stop() {
@@ -88,8 +100,8 @@ func (s *Server) Stop() {
 	s.promise.stop()
 
 	s.wait()
-
 	s.heartBeat.stop()
+	s.recovery.stop()
 }
 
 func (s *Server) wait() {

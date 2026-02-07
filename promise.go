@@ -2,6 +2,7 @@ package pizza
 
 import (
 	"context"
+	"runtime/debug"
 	"time"
 
 	"github.com/abit2/pizza/log"
@@ -60,12 +61,17 @@ func (prom *Promise) stop() {
 }
 
 func (prom *Promise) exec(ctx context.Context) error {
+	defer func() {
+		if x := recover(); x != nil {
+			prom.logger.Error("recovering from panic. See the stack trace below for details", "stack", string(debug.Stack()))
+		}
+	}()
 	prom.logger.Debug("exec promise")
 	var err error
 	for _, queue := range prom.queues {
 		timeUntil := prom.clock.Now().UTC()
 		if e := prom.forwarder.Forward([]byte(queue), timeUntil.Unix()); e != nil {
-			multierr.Append(err, e)
+			err = multierr.Append(err, e)
 		}
 	}
 	return err

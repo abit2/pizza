@@ -14,7 +14,7 @@ func NewRealClock() *RealClock {
 	return &RealClock{}
 }
 
-func (_ *RealClock) Now() time.Time {
+func (*RealClock) Now() time.Time {
 	return time.Now().UTC()
 }
 

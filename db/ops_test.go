@@ -102,7 +102,7 @@ func (suite *OpstTestSuite) TestDequeue() {
 	require.Equal(t, len(taskKeys), seqCount)
 
 	// now move the task to active
-	for _, _ = range taskKeys {
+	for range taskKeys {
 		_, err = dbWrap.Dequeue(queue)
 		require.NoError(t, err)
 	}
@@ -247,6 +247,81 @@ func (suite *OpstTestSuite) TestExtendLease() {
 		leaseItem, err := txn.Get([]byte(taskRefItem.LeaseKey))
 		require.NoError(t, err)
 		require.NotNil(t, leaseItem)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func (suite *OpstTestSuite) TestGetAllQueues() {
+	t := suite.T()
+	bdb := suite.bdb
+	l := log.NewLogger(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	dbWrap, err := New(bdb, l, nil, utils.NewRealClock())
+	require.NoError(t, err)
+
+	// initially no queues enqueued to any queue yet - queue index may be empty or from other tests
+	queues, err := dbWrap.GetAllQueues()
+	require.NoError(t, err)
+	initialLen := len(queues)
+
+	// enqueue to a few queues; each Enqueue saves the queue name in the index
+	headers := []byte("headers")
+	maxRetryCount := uint32(1)
+	for _, q := range []string{"queue_getall_1", "queue_getall_2", "queue_getall_3"} {
+		_, err = dbWrap.Enqueue([]byte(q), []byte("payload"), headers, maxRetryCount)
+		require.NoError(t, err)
+	}
+
+	queues, err = dbWrap.GetAllQueues()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(queues), 3)
+	// new queues should appear (may have duplicates if same name enqueued multiple times from saveQueueIndex append)
+	seen := make(map[string]bool)
+	for _, q := range queues {
+		seen[q] = true
+	}
+	require.True(t, seen["queue_getall_1"], "expected queue_getall_1 in GetAllQueues")
+	require.True(t, seen["queue_getall_2"], "expected queue_getall_2 in GetAllQueues")
+	require.True(t, seen["queue_getall_3"], "expected queue_getall_3 in GetAllQueues")
+	_ = initialLen
+}
+
+func (suite *OpstTestSuite) TestRecoverExpiredTasks() {
+	t := suite.T()
+	bdb := suite.bdb
+	l := log.NewLogger(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
+	start := time.Now().UTC()
+	fakeClock := utils.NewFakeClock(start, l, time.Second)
+	dbWrap, err := New(bdb, l, &Config{
+		LeaseDuration: defaultLeaseDuration,
+		RetryFn:       defaultRetryFn,
+	}, fakeClock)
+	require.NoError(t, err)
+
+	queue := []byte("hello_recover_expired")
+	headers := []byte("headers")
+	maxRetryCount := uint32(2)
+
+	taskIDBytes, err := dbWrap.Enqueue(queue, []byte("payload"), headers, maxRetryCount)
+	require.NoError(t, err)
+	taskID := string(taskIDBytes)
+
+	_, err = dbWrap.Dequeue(queue)
+	require.NoError(t, err)
+
+	// lease is at start+defaultLeaseDuration; recover with that timestamp so this task's lease key is included
+	leaseTill := start.Add(defaultLeaseDuration).Unix()
+	err = dbWrap.RecoverExpiredTasks(queue, leaseTill)
+	require.NoError(t, err)
+
+	// task should now be in RETRY state, not ACTIVE; ref should point to retry zset; lease key deleted
+	err = bdb.View(func(txn *badger.Txn) error {
+		taskItem := getTask(t, txn, taskID, headers, maxRetryCount)
+		require.Equal(t, generated.State_RETRY, taskItem.GetState())
+		taskRefItem := getRefItem(t, txn, queue, taskID)
+		require.Empty(t, taskRefItem.LeaseKey)
+		require.NotEmpty(t, taskRefItem.Key)
 		return nil
 	})
 	require.NoError(t, err)
@@ -586,4 +661,8 @@ func (suite *OpstTestSuite) TestForward() {
 		})
 		require.NoError(t, e)
 	}
+}
+
+func Test(t *testing.T) {
+
 }

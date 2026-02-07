@@ -2,6 +2,7 @@ package pizza
 
 import (
 	"context"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -86,6 +87,12 @@ func (hb *HeartBeat) stop() {
 }
 
 func (hb *HeartBeat) exec(ctx context.Context) error {
+	defer func() {
+		if x := recover(); x != nil {
+			hb.logger.Error("recovering from panic. See the stack trace below for details", "stack", string(debug.Stack()))
+		}
+	}()
+
 	now := time.Now().UTC()
 	var firstErr error
 

@@ -3,6 +3,7 @@ package pizza
 import (
 	"context"
 	"encoding/json"
+	"runtime/debug"
 	"time"
 
 	"github.com/abit2/pizza/log"
@@ -119,6 +120,12 @@ func (p *Processor) start(ctx context.Context) {
 }
 
 func (p *Processor) exec(ctx context.Context, task *generated.Task) error {
+	defer func() {
+		if x := recover(); x != nil {
+			p.logger.Error("recovering from panic. See the stack trace below for details", "stack", string(debug.Stack()))
+		}
+	}()
+
 	if task == nil {
 		return nil
 	}

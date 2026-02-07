@@ -38,8 +38,10 @@ func keyPauseQueue(queue []byte) []byte {
 	return []byte(key)
 }
 
+var keyLeaseQueuePrefixTemplate = "pizza:%s:lease:%020d:"
+
 func keyLeaseQueuePrefix(now int64, queue []byte) []byte {
-	key := fmt.Sprintf(queueZSetTemplate, string(queue), "lease", now)
+	key := fmt.Sprintf(keyLeaseQueuePrefixTemplate, string(queue), now)
 	return []byte(key)
 }
 

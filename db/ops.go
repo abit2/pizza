@@ -174,13 +174,15 @@ type QueueIndex struct {
 func (db *DB) GetAllQueues() ([]string, error) {
 	var queueIndex *QueueIndex
 	var err error
-	db.db.View(func(txn *badger.Txn) error {
+	if err := db.db.View(func(txn *badger.Txn) error {
 		queueIndex, err = db.loadQueueIndex(txn)
 		if err != nil {
 			return err
 		}
 		return nil
-	})
+	}); err != nil {
+		return nil, errors.Wrap(err, "GetAllQueues")
+	}
 
 	return queueIndex.Names, nil
 }
@@ -364,7 +366,7 @@ func (db *DB) pushToList(txn *badger.Txn, queue, state []byte, taskID string) er
 	}
 
 	taskRef, err := db.getReference(txn, queue, taskID)
-	if err != nil && !(errors.Is(err, badger.ErrKeyNotFound) && string(state) == generated.State_PENDING.String()) {
+	if err != nil && (!errors.Is(err, badger.ErrKeyNotFound) || string(state) != generated.State_PENDING.String()) {
 		return err
 	}
 	// taskRef is not nil
@@ -795,10 +797,7 @@ func (db *DB) RecoverExpiredTasks(queue []byte, timeStamp int64) error {
 
 		for it.Rewind(); it.Valid(); it.Next() {
 			item := it.Item()
-			key := item.Key()
-			if bytes.Compare(key, []byte(prefix)) > 0 {
-				break
-			}
+			key := item.KeyCopy(nil)
 			// always delete before overwriting the reference
 			// change the state of the task to retry state
 			// delete from the active queue

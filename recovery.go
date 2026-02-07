@@ -3,7 +3,6 @@ package pizza
 import (
 	"context"
 	"runtime/debug"
-	"sync"
 	"time"
 
 	"github.com/abit2/pizza/log"
@@ -27,12 +26,13 @@ type Recovery struct {
 
 	done chan struct{}
 	db   recoverDB
-
-	lock           sync.RWMutex
-	tasksToRecover []*taskInfoHeartBeat
 }
 
-func NewRecovery(l *log.Logger, interval time.Duration, claimed, finished <-chan *taskInfoHeartBeat, expiredTasks <-chan *taskInfoHeartBeat, db recoverDB, durationBeforeLeaseExpiry time.Duration) *Recovery {
+func NewRecovery(l *log.Logger,
+	interval time.Duration,
+	expiredTasks <-chan *taskInfoHeartBeat,
+	db recoverDB,
+) *Recovery {
 	return &Recovery{
 		logger:       l,
 		avgInterval:  interval,
@@ -57,9 +57,7 @@ func (r *Recovery) start(ctx context.Context) {
 			r.logger.Info("heartbeat: done")
 			return
 		case info := <-r.expiredTasks:
-			r.lock.Lock()
-			r.tasksToRecover = append(r.tasksToRecover, info)
-			r.lock.Unlock()
+			r.logger.Info("recovered task", "task", info.ID, "queue", info.QueueName)
 		}
 	}
 }
@@ -75,9 +73,6 @@ func (r *Recovery) exec(ctx context.Context) error {
 		}
 	}()
 
-	r.lock.Lock()
-	defer r.lock.Unlock()
-
 	// TODO: recover all the task not just the ones in the queue
 	// AllQueues = queues
 	queues, err := r.db.GetAllQueues()
@@ -85,10 +80,16 @@ func (r *Recovery) exec(ctx context.Context) error {
 		return err
 	}
 
-	g, ctx := errgroup.WithContext(ctx)
+	g, _ := errgroup.WithContext(ctx)
 	for _, queue := range queues {
 		queue := queue
 		g.Go(func() error {
+			defer func() {
+				if x := recover(); x != nil {
+					r.logger.Error("recovering from panic. See the stack trace below for details", "stack", string(debug.Stack()))
+				}
+			}()
+
 			if err := r.db.RecoverExpiredTasks([]byte(queue), time.Now().Add(-1*defaultJitter).Unix()); err != nil {
 				r.logger.Error("failed to recover tasks for queue", "queue", queue, "err", err.Error())
 			}
