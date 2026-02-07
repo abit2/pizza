@@ -14,8 +14,8 @@ func NewRealClock() *RealClock {
 	return &RealClock{}
 }
 
-func (_ *RealClock) Now() time.Time {
-	return time.Now()
+func (*RealClock) Now() time.Time {
+	return time.Now().UTC()
 }
 
 type FakeClock struct {
