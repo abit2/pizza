@@ -86,15 +86,15 @@ func main() {
 		GracefulShutdownTimeout: 5 * time.Second,
 	}, clock)
 
-	srv.SetupHandler(map[string]pizza.Handler{
-		"send_email": &EmailHandler{},
-	})
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	var wg sync.WaitGroup
 	srv.Run(ctx, &wg)
+	// NOTE: run the srv before registering the Handlers
+	srv.SetupHandler(map[string]pizza.Handler{
+		"send_email": &EmailHandler{},
+	})
 
 	<-ctx.Done()
 	srv.Stop()
