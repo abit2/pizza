@@ -105,6 +105,6 @@ func main() {
 ### How it maps to a Kubernetes StatefulSet
 
 Each StatefulSet replica opens its own Badger volume (via a `volumeClaimTemplate`).
-Tasks are enqueued into a shared queue name; any pod can dequeue and process them.
+Tasks are enqueued into a shared queue name; any worker (running concurrently) can dequeue and process them.
 Heartbeat-based lease recovery ensures that if a pod crashes mid-task, the work is
-automatically re-queued by a surviving peer once the lease expires.
+automatically re-queued and processed by the worker.
